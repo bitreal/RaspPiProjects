@@ -30,24 +30,34 @@ class PriceLevel(Enum):
     EXPENSIVE = "expensive"
 
 
+@dataclass(frozen=True)
+class DayRating:
+    two_weeks: PriceLevel
+    year: PriceLevel
+
+
 def summarize_day(hours: list[HourPrice]) -> DayPrice:
     cents = [hour.cents for hour in hours]
     daytime_cents = [hour.cents for hour in hours if hour.start.hour >= 6]
     return DayPrice(hours[0].start.date(), mean(daytime_cents), min(cents), max(cents))
 
 
-def count_cheaper(cents: float, others: list[float]) -> int:
-    return sum(other < cents for other in others)
-
-
 def rate_price(cents: float, others: list[float]) -> PriceLevel:
-    cheaper_count = count_cheaper(cents, others)
+    cheaper_count = sum(other < cents for other in others)
     if cheaper_count * 3 < len(others):
         return PriceLevel.CHEAP
     elif cheaper_count * 3 < len(others) * 2:
         return PriceLevel.USUAL
     else:
         return PriceLevel.EXPENSIVE
+
+
+def rate_day(price: DayPrice, previous_days: list[DayPrice]) -> DayRating:
+    averages = [day.daytime_average for day in previous_days]
+    return DayRating(
+        two_weeks=rate_price(price.daytime_average, averages[-14:]),
+        year=rate_price(price.daytime_average, averages[-365:]),
+    )
 
 
 async def fetch_hour_prices(day: date) -> list[HourPrice]:
