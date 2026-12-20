@@ -1,0 +1,14 @@
+[Unit]
+Description=Electricity price Telegram bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=br665
+WorkingDirectory=/home/br665/RaspPiProjects/ElectricityBot
+ExecStart=/home/br665/RaspPiProjects/ElectricityBot/.venv/bin/python bot.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
