@@ -1,15 +1,53 @@
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, time
+from enum import Enum
 from statistics import mean
+from zoneinfo import ZoneInfo
 
 import httpx
+
+FINLAND = ZoneInfo("Europe/Helsinki")
 
 
 @dataclass(frozen=True)
 class HourPrice:
     start: datetime
     cents: float
+
+
+@dataclass(frozen=True)
+class DayPrice:
+    day: date
+    daytime_average: float
+    lowest: float
+    highest: float
+
+
+class PriceLevel(Enum):
+    CHEAP = "cheap"
+    USUAL = "usual"
+    EXPENSIVE = "expensive"
+
+
+def summarize_day(hours: list[HourPrice]) -> DayPrice:
+    cents = [hour.cents for hour in hours]
+    daytime_cents = [hour.cents for hour in hours if hour.start.hour >= 6]
+    return DayPrice(hours[0].start.date(), mean(daytime_cents), min(cents), max(cents))
+
+
+def count_cheaper(cents: float, others: list[float]) -> int:
+    return sum(other < cents for other in others)
+
+
+def rate_price(cents: float, others: list[float]) -> PriceLevel:
+    cheaper_count = count_cheaper(cents, others)
+    if cheaper_count * 3 < len(others):
+        return PriceLevel.CHEAP
+    elif cheaper_count * 3 < len(others) * 2:
+        return PriceLevel.USUAL
+    else:
+        return PriceLevel.EXPENSIVE
 
 
 async def fetch_hour_prices(day: date) -> list[HourPrice]:
@@ -24,3 +62,20 @@ async def fetch_hour_prices(day: date) -> list[HourPrice]:
             cents_by_hour[start.replace(minute=0)].append(quarter["PriceWithTax"] * 100)
 
     return [HourPrice(start, mean(cents)) for start, cents in sorted(cents_by_hour.items())]
+
+
+async def fetch_day_prices(first_day: date, end_day: date) -> list[DayPrice]:
+    period = {
+        "start": datetime.combine(first_day, time(), FINLAND).isoformat(),
+        "end": datetime.combine(end_day, time(), FINLAND).isoformat(),
+    }
+    async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+        response = await client.get("https://sahkotin.fi/prices", params={"fix": "", "vat": "", **period})
+    response.raise_for_status()
+
+    hours_by_day = defaultdict(list)
+    for hour in response.json()["prices"]:
+        start = datetime.fromisoformat(hour["date"]).astimezone(FINLAND)
+        hours_by_day[start.date()].append(HourPrice(start, hour["value"]))
+
+    return [summarize_day(hours) for _, hours in sorted(hours_by_day.items())]
