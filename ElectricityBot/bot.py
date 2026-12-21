@@ -67,7 +67,7 @@ def main() -> None:
     application.add_handler(CommandHandler("prices_today", reply_today, chats_and_channels))
     application.add_handler(CommandHandler("prices_tomorrow", reply_tomorrow, chats_and_channels))
     application.add_handler(CommandHandler("prices_20_days", reply_previous_days, chats_and_channels))
-    application.add_handler(CommandHandler("about", reply_about, chats_and_channels))
+    application.add_handler(CommandHandler(["start", "about"], reply_about, chats_and_channels))
     application.add_handler(CommandHandler("status", reply_status, chats_and_channels))
     schedule_notifications(application)
     application.run_polling()
