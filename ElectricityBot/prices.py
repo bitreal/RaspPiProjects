@@ -2,12 +2,14 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from enum import Enum
-from statistics import mean
+from statistics import mean, quantiles
 from zoneinfo import ZoneInfo
 
 import httpx
 
 FINLAND = ZoneInfo("Europe/Helsinki")
+DAYTIME_START_HOUR = 8
+TWO_WEEKS_DAYS = 14
 
 
 @dataclass(frozen=True)
@@ -37,16 +39,20 @@ class DayRating:
 
 
 def summarize_day(hours: list[HourPrice]) -> DayPrice:
-    cents = [hour.cents for hour in hours]
-    daytime_cents = [hour.cents for hour in hours if hour.start.hour >= 6]
-    return DayPrice(hours[0].start.date(), mean(daytime_cents), min(cents), max(cents))
+    daytime_cents = [hour.cents for hour in hours if hour.start.hour >= DAYTIME_START_HOUR]
+    return DayPrice(hours[0].start.date(), mean(daytime_cents), min(daytime_cents), max(daytime_cents))
 
 
 def rate_price(cents: float, others: list[float]) -> PriceLevel:
-    cheaper_count = sum(other < cents for other in others)
-    if cheaper_count * 3 < len(others):
+    percentiles = quantiles(others, n=20, method="inclusive")
+    low = percentiles[0]
+    high = percentiles[-1]
+    third = (high - low) / 3
+    if low == high:
+        return PriceLevel.USUAL
+    elif cents < low + third:
         return PriceLevel.CHEAP
-    elif cheaper_count * 3 < len(others) * 2:
+    elif cents < high - third:
         return PriceLevel.USUAL
     else:
         return PriceLevel.EXPENSIVE
@@ -54,8 +60,9 @@ def rate_price(cents: float, others: list[float]) -> PriceLevel:
 
 def rate_day(price: DayPrice, previous_days: list[DayPrice]) -> DayRating:
     averages = [day.daytime_average for day in previous_days]
+    two_weeks = [*averages[-(TWO_WEEKS_DAYS - 1):], price.daytime_average]
     return DayRating(
-        two_weeks=rate_price(price.daytime_average, averages[-14:]),
+        two_weeks=rate_price(price.daytime_average, two_weeks),
         year=rate_price(price.daytime_average, averages[-365:]),
     )
 

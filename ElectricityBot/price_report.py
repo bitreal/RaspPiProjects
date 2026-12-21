@@ -1,10 +1,13 @@
 import logging
 from datetime import date, datetime, timedelta
+from statistics import mean
 
 import httpx
 
 from prices import (
+    DAYTIME_START_HOUR,
     FINLAND,
+    TWO_WEEKS_DAYS,
     DayPrice,
     HourPrice,
     PriceLevel,
@@ -21,6 +24,7 @@ LOCAL_ICONS = {
     PriceLevel.USUAL: "🟨",
     PriceLevel.EXPENSIVE: "🟥",
 }
+NIGHT_ICON = "⬜"
 YEAR_ICONS = {
     PriceLevel.CHEAP: "😀",
     PriceLevel.USUAL: "😐",
@@ -30,20 +34,24 @@ YEAR_ICONS = {
 
 def describe_about() -> str:
     hour_icons = " ".join(LOCAL_ICONS.values())
+    daytime = f"{DAYTIME_START_HOUR:02}:00–00:00"
     return "\n".join([
         "Цены биржевые, с НДС, в c/kWh. Без маржи и доставки.",
         "",
-        "Цена дня: среднее с 06:00 до 00:00.",
-        "В скобках: минимум и максимум за сутки.",
+        f"Цена дня: среднее за {daytime}.",
+        "В скобках: минимум и максимум за это же время.",
         "",
         "Оценка дня, сравнение с прошлыми днями:",
         f"{LOCAL_ICONS[PriceLevel.CHEAP]} за 2 недели, {YEAR_ICONS[PriceLevel.CHEAP]} за год",
-        "Дешёвый: в самой дешёвой трети.",
-        "Обычный: в средней трети.",
-        "Дорогой: в самой дорогой трети.",
         "",
-        f"Часы сравниваются с другими часами того же дня, тоже по третям: {hour_icons}.",
-        "В командах со всеми 24 часами, в авто-сообщениях только с 08:00 до 00:00.",
+        f"Часы сравниваются с часами {daytime} того же дня: {hour_icons}.",
+        f"Часы 00:00–{DAYTIME_START_HOUR:02}:00 не оцениваются: {NIGHT_ICON}.",
+        "",
+        "Промежуток цен от минимума до максимума делится по значению на три равные части:",
+        "Дешёвый: в нижней трети.",
+        "Обычный: в средней трети.",
+        "Дорогой: в верхней трети.",
+        "Минимум и максимум без 5% самых низких и самых высоких значений.",
         "",
         "Каждый день в 15:00 бот присылает цены на завтра.",
     ])
@@ -57,8 +65,12 @@ async def load_previous_year(day: date) -> list[DayPrice]:
         return []
 
 
+def format_price(average: float, lowest: float, highest: float) -> str:
+    return f"{average:.1f}  ({lowest:.1f} – {highest:.1f})"
+
+
 def format_day_price(price: DayPrice) -> str:
-    return f"{price.daytime_average:.1f}  ({price.lowest:.1f} – {price.highest:.1f})"
+    return format_price(price.daytime_average, price.lowest, price.highest)
 
 
 def format_day_rating(price: DayPrice, previous_days: list[DayPrice]) -> list[str]:
@@ -74,26 +86,31 @@ def format_day_rating(price: DayPrice, previous_days: list[DayPrice]) -> list[st
     ]
 
 
-def format_history_line(price: DayPrice, previous_days: list[DayPrice]) -> str:
-    rating = rate_day(price, previous_days)
-    icons = LOCAL_ICONS[rating.two_weeks] + YEAR_ICONS[rating.year]
+def format_history_line(price: DayPrice, shown_averages: list[float], previous_days: list[DayPrice]) -> str:
+    two_weeks = rate_price(price.daytime_average, shown_averages)
+    year = rate_day(price, previous_days).year
+    icons = LOCAL_ICONS[two_weeks] + YEAR_ICONS[year]
     return f"{icons} {price.day:%d.%m}  {format_day_price(price)}"
 
 
-def format_hour(hour: HourPrice, day_prices: list[float]) -> str:
-    return f"{LOCAL_ICONS[rate_price(hour.cents, day_prices)]} {hour.start:%H:%M}  {hour.cents:.1f}"
+def format_hour(hour: HourPrice, daytime_prices: list[float]) -> str:
+    if hour.start.hour < DAYTIME_START_HOUR:
+        icon = NIGHT_ICON
+    else:
+        icon = LOCAL_ICONS[rate_price(hour.cents, daytime_prices)]
+    return f"{icon} {hour.start:%H:%M}  {hour.cents:.1f}"
 
 
 async def describe_day(title: str, hours: list[HourPrice], first_shown_hour: datetime) -> str:
     price = summarize_day(hours)
     previous_days = await load_previous_year(price.day)
-    day_prices = [hour.cents for hour in hours]
+    daytime_prices = [hour.cents for hour in hours if hour.start.hour >= DAYTIME_START_HOUR]
     return "\n".join([
         f"{title}, {price.day:%d.%m}",
         f"{format_day_price(price)} c/kWh",
         *(format_day_rating(price, previous_days) if previous_days else []),
         "",
-        *[format_hour(hour, day_prices) for hour in hours if hour.start >= first_shown_hour],
+        *[format_hour(hour, daytime_prices) for hour in hours if hour.start >= first_shown_hour],
     ])
 
 
@@ -117,30 +134,23 @@ async def describe_tomorrow() -> str:
 
 async def describe_auto_message(title: str, day: date) -> str | None:
     hours = await fetch_hour_prices(day)
-    if not hours:
+    if hours:
+        return await describe_day(f"Авто: {title}", hours, hours[0].start.replace(hour=DAYTIME_START_HOUR))
+    else:
         return None
 
-    price = summarize_day(hours)
-    previous_days = await load_previous_year(day)
-    shown_hours = [hour for hour in hours if hour.start.hour >= 8]
-    shown_prices = [hour.cents for hour in shown_hours]
-    return "\n".join([
-        f"Авто: {title}, {day:%d.%m}",
-        *(format_day_rating(price, previous_days) if previous_days else []),
-        "",
-        *[f"{LOCAL_ICONS[rate_price(hour.cents, shown_prices)]} {hour.start:%H:%M}" for hour in shown_hours],
-    ])
 
-
-async def describe_previous_days() -> str:
-    shown_count = 20
+async def describe_two_weeks() -> str:
     today = datetime.now(FINLAND).date()
-    days = await fetch_day_prices(today - timedelta(days=shown_count) - YEAR, today)
-    first_shown = len(days) - shown_count
+    days = await fetch_day_prices(today - timedelta(days=TWO_WEEKS_DAYS - 1) - YEAR, today + timedelta(days=1))
+    first_shown = len(days) - TWO_WEEKS_DAYS
+    shown_days = days[first_shown:]
+    shown_averages = [day.daytime_average for day in shown_days]
     return "\n".join([
-        f"Последние {shown_count} дней, c/kWh",
-        "Квадрат: за 2 недели, лицо: за год",
+        "Последние 2 недели",
+        f"{format_price(mean(shown_averages), min(day.lowest for day in shown_days), max(day.highest for day in shown_days))} c/kWh",
+        "Квадрат: среди этих 2 недель, лицо: за год",
         "",
-        *[format_history_line(days[i], days[:i]) for i in range(first_shown, len(days))],
+        *[format_history_line(days[i], shown_averages, days[:i]) for i in range(first_shown, len(days))],
     ])
 

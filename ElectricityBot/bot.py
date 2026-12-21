@@ -12,7 +12,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes, filters
 
 from notifications import schedule_notifications
 from pi_status import describe_pi, is_raspberry_pi
-from price_report import describe_about, describe_previous_days, describe_today, describe_tomorrow
+from price_report import describe_about, describe_today, describe_tomorrow, describe_two_weeks
 from prices import FINLAND
 
 
@@ -20,7 +20,7 @@ async def announce_start(application: Application) -> None:
     await application.bot.set_my_commands([
         BotCommand("prices_today", "Цены на сегодня"),
         BotCommand("prices_tomorrow", "Цены на завтра"),
-        BotCommand("prices_20_days", "Цены за 20 дней"),
+        BotCommand("prices_2_weeks", "Цены за 2 недели"),
         BotCommand("status", "Состояние Pi"),
         BotCommand("about", "Как считаются цены"),
     ])
@@ -44,8 +44,8 @@ async def reply_tomorrow(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await reply_with_prices(update, describe_tomorrow)
 
 
-async def reply_previous_days(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await reply_with_prices(update, describe_previous_days)
+async def reply_two_weeks(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await reply_with_prices(update, describe_two_weeks)
 
 
 async def reply_about(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -66,7 +66,7 @@ def main() -> None:
     chats_and_channels = filters.UpdateType.MESSAGE | filters.UpdateType.CHANNEL_POST
     application.add_handler(CommandHandler("prices_today", reply_today, chats_and_channels))
     application.add_handler(CommandHandler("prices_tomorrow", reply_tomorrow, chats_and_channels))
-    application.add_handler(CommandHandler("prices_20_days", reply_previous_days, chats_and_channels))
+    application.add_handler(CommandHandler("prices_2_weeks", reply_two_weeks, chats_and_channels))
     application.add_handler(CommandHandler(["start", "about"], reply_about, chats_and_channels))
     application.add_handler(CommandHandler("status", reply_status, chats_and_channels))
     schedule_notifications(application)
