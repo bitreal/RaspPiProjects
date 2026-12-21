@@ -3,3 +3,4 @@ CLAUDE.local.md
 .venv/
 __pycache__/
 bot.log
+last_sent_day.txt

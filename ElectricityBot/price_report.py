@@ -28,6 +28,27 @@ YEAR_ICONS = {
 }
 
 
+def describe_about() -> str:
+    hour_icons = " ".join(LOCAL_ICONS.values())
+    return "\n".join([
+        "Цены биржевые, с НДС, в c/kWh. Без маржи и доставки.",
+        "",
+        "Цена дня: среднее с 06:00 до 00:00.",
+        "В скобках: минимум и максимум за сутки.",
+        "",
+        "Оценка дня, сравнение с прошлыми днями:",
+        f"{LOCAL_ICONS[PriceLevel.CHEAP]} за 2 недели, {YEAR_ICONS[PriceLevel.CHEAP]} за год",
+        "Дешёвый: в самой дешёвой трети.",
+        "Обычный: в средней трети.",
+        "Дорогой: в самой дорогой трети.",
+        "",
+        f"Часы сравниваются с другими часами того же дня, тоже по третям: {hour_icons}.",
+        "В командах со всеми 24 часами, в авто-сообщениях только с 08:00 до 00:00.",
+        "",
+        "Каждый день в 15:00 бот присылает цены на завтра.",
+    ])
+
+
 async def load_previous_year(day: date) -> list[DayPrice]:
     try:
         return await fetch_day_prices(day - YEAR, day)
@@ -94,8 +115,25 @@ async def describe_tomorrow() -> str:
         return "Цен на завтра пока нет, обычно они выходят около 14:00"
 
 
+async def describe_auto_message(title: str, day: date) -> str | None:
+    hours = await fetch_hour_prices(day)
+    if not hours:
+        return None
+
+    price = summarize_day(hours)
+    previous_days = await load_previous_year(day)
+    shown_hours = [hour for hour in hours if hour.start.hour >= 8]
+    shown_prices = [hour.cents for hour in shown_hours]
+    return "\n".join([
+        f"Авто: {title}, {day:%d.%m}",
+        *(format_day_rating(price, previous_days) if previous_days else []),
+        "",
+        *[f"{LOCAL_ICONS[rate_price(hour.cents, shown_prices)]} {hour.start:%H:%M}" for hour in shown_hours],
+    ])
+
+
 async def describe_previous_days() -> str:
-    shown_count = 30
+    shown_count = 20
     today = datetime.now(FINLAND).date()
     days = await fetch_day_prices(today - timedelta(days=shown_count) - YEAR, today)
     first_shown = len(days) - shown_count
@@ -105,3 +143,4 @@ async def describe_previous_days() -> str:
         "",
         *[format_history_line(days[i], days[:i]) for i in range(first_shown, len(days))],
     ])
+
